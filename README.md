@@ -1,6 +1,6 @@
 # Free Model Provider
 
-Use individual free Kilo and OpenCode cloud models through one OpenAI-compatible endpoint on your machine. The gateway discovers models at startup and routes each request to the selected model.
+SO THIS LOWK JUST RUNS KILO CODE MODELS WITHOUT THE HARNESS SO YOU GET THEIR FREE MODEL PROVIDER AND DOES THE SAME WITH OPENCODE JUST THAT OPENCODE NEEDS TO RUN OVER THE CLI SO THAT WILL STILL RUN IN THE BACKGROUND
 
 ## Start
 
@@ -51,16 +51,3 @@ Merge the provider below into your `opencode.json`, then select **Free Local →
   }
 }
 ```
-
-## How requests run
-
-- **Kilo** uses the anonymous [Kilo Gateway API](https://kilo.ai/docs/gateway/authentication) directly. The selected model determines support for streaming, tools, and other capabilities.
-- **OpenCode** runs one isolated headless process per gateway launch. A local plugin calls OpenCode's experimental text generation API directly. Requests skip agent tools and session history. Text-only responses arrive in one chunk for streaming clients. OpenCode controls free-tier availability and quota. [Plugin API](https://opencode.ai/docs/build/plugins/server/#generate-experimental) · [Free-tier docs](https://opencode.ai/docs/console/api/inference/#authentication)
-
-The gateway listens on this machine. Prompts go to the selected cloud provider. Paid and automatic routing entries are excluded. Quota errors are returned to the client, with retry timing when available.
-
-## Checks
-
-Run `python3 -m unittest -v` for catalog filtering, request validation, and quota handling. The headless integration was checked with two independent prompts through one OpenCode process and a mock upstream. Live Kilo chat and streaming were verified at zero cost. OpenCode Free returned its upstream quota error.
-
-Headless reference projects reviewed during development include [raksix/opencode-free-bridge](https://github.com/raksix/opencode-free-bridge) and [Fly143/OpenCode-Zen-free-api](https://github.com/Fly143/OpenCode-Zen-free-api).
