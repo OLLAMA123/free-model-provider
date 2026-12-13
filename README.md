@@ -44,6 +44,8 @@ curl -sN http://127.0.0.1:8787/v1/chat/completions \
 
 HTTP 429 means the selected cloud provider reached a usage limit. Check the `Retry-After` header when supplied.
 
+The gateway restarts its OpenCode CLI bridge on the next OpenCode request if the process exits. If a request loses its connection to the bridge and returns HTTP 503 with `opencode_unavailable`, retry it to start a fresh bridge.
+
 ## Add a custom provider in Kilo Code
 
 Open **Settings → Providers → Custom provider**. Choose **OpenAI Compatible**, enter the base URL and `local`, then select the models you want from the detected list. [Kilo provider setup](https://kilo.ai/docs/ai-providers/openai-compatible)

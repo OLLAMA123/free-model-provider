@@ -3,7 +3,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import gateway
 
@@ -75,6 +75,56 @@ class FreeProviderTest(unittest.TestCase):
                 with self.assertRaises(gateway.GatewayError):
                     adapter.chat(model, body)
                 self.assertEqual(api.call_count, 3)
+
+    def test_opencode_restarts_an_exited_child_and_reuses_the_replacement(self):
+        with tempfile.TemporaryDirectory() as directory, gateway.OpenCode(Path(directory)) as adapter:
+            adapter.binary = "opencode"
+            adapter.process = Mock()
+            adapter.process.poll.return_value = 143
+            adapter.port = 23456
+            port_file = adapter.root / "bridge-port"
+            port_file.write_text("23456")
+            (adapter.root / "config/opencode").mkdir(parents=True)
+            replacement = Mock()
+            replacement.poll.return_value = None
+
+            def launch(_, **kwargs):
+                self.assertFalse(port_file.exists())
+                kwargs["stdout"].write(b"server listening on http://127.0.0.1:12345\n")
+                kwargs["stdout"].flush()
+                return replacement
+
+            def request(port, path, *_args, **_kwargs):
+                if path == "/api/model":
+                    self.assertEqual(port, 12345)
+                    port_file.write_text("34567")
+                    return 200, {"data": []}
+                self.assertEqual((port, path), (34567, "/generate"))
+                return 200, {"text": "OK"}
+
+            body = {"messages": [{"role": "user", "content": "Test"}]}
+            with patch.object(gateway.subprocess, "Popen", side_effect=launch) as spawn, patch.object(
+                adapter, "request", side_effect=request
+            ) as api:
+                for _ in range(2):
+                    self.assertEqual(adapter.chat("opencode/big-pickle", body), ("OK", None))
+                spawn.assert_called_once()
+                self.assertEqual(api.call_count, 3)
+
+    def test_opencode_disconnect_stops_child_without_replaying_generation(self):
+        with tempfile.TemporaryDirectory() as directory, gateway.OpenCode(Path(directory)) as adapter:
+            adapter.binary = "opencode"
+            process = adapter.process = Mock()
+            process.poll.return_value = None
+            adapter.port = 23456
+            body = {"messages": [{"role": "user", "content": "Test"}]}
+            with patch.object(adapter, "request", side_effect=ConnectionRefusedError) as api:
+                with self.assertRaises(gateway.GatewayError) as raised:
+                    adapter.chat("opencode/big-pickle", body)
+                self.assertEqual((raised.exception.status, raised.exception.code), (503, "opencode_unavailable"))
+                api.assert_called_once()
+            process.terminate.assert_called_once()
+            self.assertIsNone(adapter.port)
 
     def test_opencode_rejects_tools_before_calling_runtime(self):
         with tempfile.TemporaryDirectory() as root, gateway.OpenCode(Path(root)) as adapter:

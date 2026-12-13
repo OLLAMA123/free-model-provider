@@ -77,6 +77,8 @@ class OpenCode:
         self.binary = shutil.which("opencode") or (str(installed) if installed.is_file() else None)
         self.root = root
         self.slot = threading.Lock()
+        self.lifecycle = threading.Lock()
+        self.closed = False
         self.limited_until = 0
         self.process = None
         self.port = None
@@ -89,6 +91,11 @@ class OpenCode:
         self.close()
 
     def close(self):
+        with self.lifecycle:
+            self.closed = True
+            self._stop()
+
+    def _stop(self):
         if self.process and self.process.poll() is None:
             self.process.terminate()
             try:
@@ -96,6 +103,8 @@ class OpenCode:
             except subprocess.TimeoutExpired:
                 self.process.kill()
                 self.process.wait()
+        self.process = None
+        self.port = None
 
     def request(self, port, path, body=None, authorization=None, timeout=120):
         connection = http.client.HTTPConnection("127.0.0.1", port, timeout=timeout)
@@ -112,10 +121,20 @@ class OpenCode:
             connection.close()
 
     def start(self):
+        with self.lifecycle:
+            if self.closed:
+                raise GatewayError(503, "OpenCode bridge is shutting down.", "opencode_unavailable")
+            if self.process and self.process.poll() is None and self.port is not None:
+                return
+            self._stop()
+            self._start()
+
+    def _start(self):
         if not self.binary:
             raise GatewayError(503, "Install OpenCode CLI 2.3+ to use its free models.")
         env = {name: os.environ[name] for name in ("PATH", "LANG", "LC_ALL") if name in os.environ}
         port_file = self.root / "bridge-port"
+        port_file.unlink(missing_ok=True)
         env.update({
             "OPENCODE_DISABLE_PROJECT_CONFIG": "1",
             "OPENCODE_DISABLE_CLAUDE_CODE": "1",
@@ -126,10 +145,10 @@ class OpenCode:
         })
         for name in ("CONFIG", "DATA", "STATE", "CACHE"):
             directory = self.root / name.lower()
-            directory.mkdir()
+            directory.mkdir(exist_ok=True)
             env[f"XDG_{name}_HOME"] = str(directory)
         config = self.root / "config/opencode"
-        config.mkdir()
+        config.mkdir(exist_ok=True)
         (config / "opencode.json").write_text(json.dumps({
             "plugins": [str(OPENCODE_PLUGIN)],
             "policies": [
@@ -165,7 +184,7 @@ class OpenCode:
             if self.port is None:
                 raise GatewayError(503, "OpenCode text plugin failed to load. OpenCode CLI 2.3+ is required.")
         except (GatewayError, OSError, ValueError, http.client.HTTPException):
-            self.close()
+            self._stop()
             raise
 
     def catalog(self):
@@ -213,7 +232,14 @@ class OpenCode:
             retry = math.ceil(self.limited_until - time.monotonic())
             if retry > 0:
                 raise GatewayError(429, "OpenCode free usage limit reached.", "provider.free-limit", retry)
-            return self._completion(model, prompt)
+            self.start()
+            try:
+                return self._completion(model, prompt)
+            except (ConnectionRefusedError, http.client.RemoteDisconnected) as error:
+                with self.lifecycle:
+                    self._stop()
+                raise GatewayError(503, "OpenCode bridge disconnected. Retry the request.",
+                                   "opencode_unavailable") from error
         finally:
             self.slot.release()
 
