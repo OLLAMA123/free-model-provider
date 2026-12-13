@@ -148,13 +148,18 @@ class OpenCode:
             )
         try:
             deadline = time.monotonic() + 15
+            bootstrap_requested = False
             while self.process.poll() is None and time.monotonic() < deadline:
-                match = re.search(rb"(?m)^server listening on http://127\.0\.0\.1:(\d+)", log.read_bytes())
-                if match:
-                    basic = base64.b64encode(f"opencode:{self.token}".encode()).decode()
-                    self.request(int(match[1]), "/api/model", authorization=f"Basic {basic}", timeout=10)
-                    if port_file.is_file():
-                        self.port = int(port_file.read_text())
+                if not bootstrap_requested:
+                    match = re.search(rb"(?m)^server listening on http://127\.0\.0\.1:(\d+)", log.read_bytes())
+                    if match:
+                        basic = base64.b64encode(f"opencode:{self.token}".encode()).decode()
+                        self.request(int(match[1]), "/api/model", authorization=f"Basic {basic}", timeout=10)
+                        bootstrap_requested = True
+                # OpenCode can answer the model request before the plugin starts listening.
+                port = port_file.read_text().strip() if port_file.is_file() else ""
+                if port:
+                    self.port = int(port)
                     break
                 time.sleep(0.05)
             if self.port is None:
