@@ -26,6 +26,31 @@ class FreeProviderTest(unittest.TestCase):
         with patch.object(gateway, "open_kilo", return_value=(io.BytesIO(), response)):
             self.assertEqual(list(gateway.kilo_catalog()), ["kilo/vendor/free:free"])
 
+    def test_opencode_waits_for_bridge_after_server_responds(self):
+        with tempfile.TemporaryDirectory() as directory, gateway.OpenCode(Path(directory)) as adapter:
+            adapter.binary = "opencode"
+
+            def launch(_, **kwargs):
+                kwargs["stdout"].write(b"server listening on http://127.0.0.1:12345\n")
+                kwargs["stdout"].flush()
+                return process
+
+            def publish_port(_):
+                (adapter.root / "bridge-port").write_text("23456")
+
+            with patch.object(gateway.subprocess, "Popen", side_effect=launch) as start, patch.object(
+                gateway.time, "sleep", side_effect=publish_port
+            ), patch.object(adapter, "request", side_effect=[
+                (200, {"data": []}), (200, [{"id": "big-pickle", "name": "Big Pickle"}]),
+            ]) as request:
+                process = start.return_value
+                process.poll.return_value = None
+                self.assertEqual(list(adapter.catalog()), ["opencode/big-pickle"])
+                self.assertEqual(
+                    [call.args for call in request.call_args_list],
+                    [(12345, "/api/model"), (23456, "/models")],
+                )
+
     def test_opencode_reuses_text_api_and_maps_quota(self):
         with tempfile.TemporaryDirectory() as root, gateway.OpenCode(Path(root)) as adapter:
             adapter.port = 12345
